@@ -1,0 +1,45 @@
+name: Studio
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+concurrency:
+  group: studio-${{ github.event_name }}
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: unzip -o truth-story-ai-studio.zip
+      - run: npm install && npm run check && npm run build
+      - run: |
+          npx wrangler r2 bucket create truth-story-media || true
+          npx wrangler d1 create truth-story || true
+          ID=$(npx wrangler d1 list --json | jq -r '.[]|select(.name=="truth-story").uuid')
+          sed -i "s/__D1_ID__/$ID/" wrangler.toml
+          npx wrangler d1 execute truth-story --remote --file schema.sql -y
+          npx wrangler deploy
+          echo "${{ secrets.ADMIN_PASSWORD }}" | npx wrangler secret put ADMIN_PASSWORD
+          echo "${{ secrets.RENDER_TOKEN }}" | npx wrangler secret put RENDER_TOKEN
+  render:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      RENDER_TOKEN: ${{ secrets.RENDER_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: env.APP_URL != ''
+        run: |
+          unzip -o truth-story-ai-studio.zip
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core
+          pip install edge-tts
+          python renderer/render.py
